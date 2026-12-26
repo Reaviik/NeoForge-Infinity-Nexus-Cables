@@ -1,0 +1,121 @@
+plugins {
+    id 'net.neoforged.moddev' version '2.0.151' apply false
+}
+
+// Configuracao comum a todas as subpastas de versao
+configure(subprojects.findAll { it.path.startsWith(':versions:') }) {
+    apply plugin: 'java-library'
+    apply plugin: 'net.neoforged.moddev'
+
+    group = rootProject.property('mod_group_id')
+    version = project.property('mod_version')
+    base.archivesName = rootProject.property('mod_id')
+
+    java {
+        // O plugin foojay baixa o JDK automaticamente (25 para 26.x)
+        toolchain.languageVersion = JavaLanguageVersion.of(property('java_version').toInteger())
+        withSourcesJar()
+    }
+
+    // Versoes sem src do mod (apenas base) nao recebem common/ nem geram codigo do mod
+    if (file('src/main').exists()) {
+        sourceSets.main.java.srcDir rootProject.file('common/src/main/java')
+        sourceSets.main.resources.srcDir rootProject.file('common/src/main/resources')
+    }
+    sourceSets.main.resources {
+        srcDir 'src/generated/resources'
+        exclude '**/*.bbmodel'
+        exclude 'src/generated/**/.cache'
+    }
+
+    repositories {
+        mavenLocal()
+        maven { url = 'https://maven.neoforged.net/releases' }
+        maven { url = 'https://cursemaven.com/' }
+        flatDir { dir "${projectDir}/libs" }
+    }
+
+    configurations {
+        runtimeClasspath.extendsFrom localRuntime
+    }
+
+    neoForge {
+        version = property('neoforge_version')
+        validateAccessTransformers = true
+
+        runs {
+            client {
+                client()
+                systemProperty 'neoforge.enabledGameTestNamespaces', rootProject.property('mod_id')
+            }
+            server {
+                server()
+                programArgument '--nogui'
+                systemProperty 'neoforge.enabledGameTestNamespaces', rootProject.property('mod_id')
+            }
+            gameTestServer {
+                type = 'gameTestServer'
+                systemProperty 'neoforge.enabledGameTestNamespaces', rootProject.property('mod_id')
+            }
+            data {
+                clientData()
+                programArguments.addAll '--mod', rootProject.property('mod_id'), '--all',
+                    '--output', file('src/generated/resources/').absolutePath,
+                    '--existing', file('src/main/resources/').absolutePath
+            }
+        }
+        mods {
+            "${rootProject.property('mod_id')}" {
+                sourceSet sourceSets.main
+            }
+        }
+    }
+
+    // Evita conflito entre resources gerados e resources de main
+    tasks.withType(Copy).configureEach { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
+    tasks.withType(org.gradle.api.tasks.bundling.AbstractArchiveTask).configureEach {
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    }
+
+    tasks.named('processResources', ProcessResources) {
+        def props = [
+            mod_id                 : rootProject.property('mod_id'),
+            mod_name               : rootProject.property('mod_name'),
+            mod_license            : project.hasProperty('mod_license') ? project.property('mod_license') : rootProject.property('mod_license'),
+            mod_authors            : project.hasProperty('mod_authors') ? project.property('mod_authors') : (rootProject.hasProperty('mod_authors') ? rootProject.property('mod_authors') : ''),
+            mod_description        : project.hasProperty('mod_description') ? project.property('mod_description') : (rootProject.hasProperty('mod_description') ? rootProject.property('mod_description') : ''),
+            mod_version            : project.property('mod_version'),
+            minecraft_version      : project.property('minecraft_version'),
+            minecraft_version_range: project.property('minecraft_version_range'),
+            neoforge_version       : project.property('neoforge_version'),
+            neo_version            : project.property('neo_version'),
+            neo_version_range      : project.hasProperty('neo_version_range') ? project.property('neo_version_range') : "[${project.property('neoforge_version')},)",
+            loader_version_range   : project.hasProperty('loader_version_range') ? project.property('loader_version_range') : rootProject.property('loader_version_range')
+        ]
+        inputs.properties props
+        filesMatching('META-INF/neoforge.mods.toml') {
+            expand props
+        }
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+}
+
+// Tasks na raiz, uma por versao, para gerar o JAR e iniciar runs de apenas
+// uma versao a partir do painel Gradle do IntelliJ.
+subprojects.findAll { it.path.startsWith(':versions:') }.each { sub ->
+    tasks.register("jar_${sub.name}") {
+        group = 'jars'
+        description = "Gera apenas o JAR da versao ${sub.name}"
+        dependsOn "${sub.path}:jar"
+    }
+    ['runClient', 'runServer', 'runData'].each { runTask ->
+        tasks.register("${runTask}_${sub.name}") {
+            group = 'runs'
+            description = "Executa ${runTask} da versao ${sub.name}"
+            dependsOn "${sub.path}:${runTask}"
+        }
+    }
+}

@@ -1,0 +1,15 @@
+repositories {
+    mavenLocal()
+    maven {
+        url = "https://cursemaven.com"
+    }
+    flatDir {
+        dir 'libs'
+    }
+}
+dependencies {
+    compileOnly files("libs/Mekanism-Version-Locked-26.1.2-2.11.jar")
+    implementation "curse.maven:jei-238222:10467788"
+    implementation "curse.maven:mezzconfig-1689768:10459390"
+    implementation "curse.maven:jade-324717:10398159"
+}
